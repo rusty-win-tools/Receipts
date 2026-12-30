@@ -79,7 +79,7 @@ impl App {
             .iter()
             .filter(|e| e.active(today) && e.date < today)
             .count();
-        ui.columns(3, |cols| {
+        p::card_row(ui, t, 3, |cols| {
             for (col, (text, n, color)) in cols.iter_mut().zip([
                 ("Awaiting debit", needs, t.accent),
                 ("Refunds pending", refunds, t.accent),
@@ -89,7 +89,7 @@ impl App {
                     if overdue > 0 { t.danger } else { t.accent },
                 ),
             ]) {
-                p::panel(col, t, |ui| {
+                col.scope(|ui| {
                     ui.label(p::small(t, text));
                     ui.label(RichText::new(n.to_string()).font(p::bold(21.)).color(color));
                 });
