@@ -1,10 +1,25 @@
-![Rusty Receipts](docs/images/banner.svg)
-
-# Receipts
+<p align="center"><img src="docs/images/banner.svg" width="100%" alt="Rusty Receipts: Reconcile purchases, refunds and return deadlines"></p>
+<h1 align="center"><img src="docs/images/icon.svg" width="40" height="40" align="middle" alt=""> Rusty Receipts</h1>
+<p align="center"><a href="#windows-downloads">Install</a> &middot; <a href="#add-a-receipt">Add a receipt</a> &middot; <a href="#local-data-and-shortcuts">Shortcuts</a> &middot; <a href="#build-and-test">Build</a> &middot; <a href="https://github.com/rusty-win-tools/Receipts/blob/main/docs/images/icon.ico?raw=true">Windows icon</a></p>
 
 Keep a local register of purchases, compare receipts with statement debits, and track return, warranty and refund deadlines.
-[Download Receipts for Windows](https://github.com/rusty-win-tools/Receipts/releases/latest).
-Extract the archive and run `Receipts.exe`. No bank connection or online account is needed.
+
+## Windows downloads
+
+Sign in to GitHub with access to this repository. Check **Settings > System > About > System type** if you're unsure which file to use.
+
+| Your PC | Installer | Portable |
+| --- | --- | --- |
+| Intel or AMD (x64) | [Install x64](https://github.com/rusty-win-tools/Receipts/releases/latest/download/Receipts-windows-x64.msi) | [x64 ZIP](https://github.com/rusty-win-tools/Receipts/releases/latest/download/Receipts-windows-x64.zip) |
+| Windows on Arm (ARM64) | [Install ARM64](https://github.com/rusty-win-tools/Receipts/releases/latest/download/Receipts-windows-arm64.msi) | [ARM64 ZIP](https://github.com/rusty-win-tools/Receipts/releases/latest/download/Receipts-windows-arm64.zip) |
+
+- **Installer:** Close the app before updating. Run the MSI, then open **Rusty Receipts** from Start. It installs for your account only. Uninstall in **Settings > Apps** without removing your data or portable copies.
+- **Portable:** Extract the ZIP to a folder and run `Receipts.exe`. No setup is required.
+
+The [latest release](https://github.com/rusty-win-tools/Receipts/releases/latest) includes standalone executables and checksums.
+To check a download, compare its `Get-FileHash` result in PowerShell with the entry for that filename in `SHA256SUMS.txt` (portable files) or `MSI-SHA256SUMS.txt` (installers).
+
+No bank connection or online account is needed.
 
 ## Add a receipt
 
@@ -59,3 +74,16 @@ cargo clippy --locked --all-targets -- -D warnings
 
 For ARM64 use `.\release.ps1 -Architecture arm64` with the corresponding Rust target and Windows build tools.
 The native OCR smoke test is opt-in because OCR languages vary by Windows installation. With a Latin-script OCR profile language installed, run `cargo test --locked windows_ocr_reads_a_synthetic_pdf -- --ignored` to exercise the PDF and recognition pipeline with a generated fixture.
+
+### Build the Windows installer
+
+From the repository root in PowerShell 7.3 or later, with the .NET 8 SDK or newer:
+
+```powershell
+.\release.ps1 -Architecture x64
+.\installer\build.ps1 -Architecture x64
+```
+
+Use `arm64` in both commands for Windows on Arm. The installer script restores WiX 5.0.2
+in a temporary folder and checks the packaged executable against the ZIP before writing
+the MSI to `dist`.
