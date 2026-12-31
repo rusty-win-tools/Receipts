@@ -1,0 +1,16 @@
+[package]
+name = "rusty-receipts-engine"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+anyhow = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock", "serde", "std"] }
+csv = "1.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+windows = { version = "0.62", features = [
+    "Data_Pdf", "Globalization", "Graphics_Imaging", "Media_Ocr",
+    "Storage_Streams", "Win32_System_WinRT",
+] }
