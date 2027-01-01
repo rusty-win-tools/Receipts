@@ -69,6 +69,13 @@ To track a refund, enter both the expected amount (up to the receipt total) and 
 - Data lives in `%LOCALAPPDATA%\Rusty\Receipts.WinUI\receipts.json` as plain local JSON, including the reference paths. Appearance is saved separately. Back up the JSON **and the original files** with Receipts closed. A failed load blocks changes rather than overwriting data. The app does not transmit or log receipt or statement contents.
 - **Ctrl+F** focuses a visible search filter; **Ctrl+B** toggles the sidebar. The sidebar also switches light/dark mode.
 
+## App updates
+
+**App updates > Check for updates** compares this copy with the latest stable release on GitHub.
+Turn on **Check automatically** for daily checks while the app is open and an in-app notice for each new version.
+Checks are optional and off by default. They request only this app's public release address, never upload
+your files or install anything. Check preferences and results are saved locally.
+
 ## Worksets and offline guide
 
 Open **Worksets** from the sidebar or press **Ctrl+Alt+J**. Search page names,
