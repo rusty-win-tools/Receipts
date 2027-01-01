@@ -100,7 +100,7 @@ impl Profile {
             .context("Another window is saving. Try again")?;
         ensure!(
             read(&self.path)? == self.saved,
-            "Saved data changed in another window. Reopen the preview"
+            "Saved data changed in another window. Reopen Receipts"
         );
         let draft = self
             .path

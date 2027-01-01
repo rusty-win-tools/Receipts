@@ -49,6 +49,7 @@ public sealed partial class MainWindow
     private async Task<ContentDialogResult> ReceiptDialog(ContentDialog dialog)
     {
         if (hostClosing || hostCheckingClose || hostDialog) return ContentDialogResult.None;
+        dialog.RequestedTheme = Root.RequestedTheme;
         hostDialog = true;
         try { return await dialog.ShowAsync(); }
         finally { hostDialog = false; }
@@ -108,25 +109,72 @@ public sealed partial class MainWindow
     private static string Line(JsonElement row) =>
         $"{Field(row, "date")}  ·  {Field(row, "name")}  ·  {Field(row, "amount")}";
 
-    private ListView Transactions(string title, JsonElement rows, Func<JsonElement, Task> open)
+    private ListView Transactions(string title, JsonElement rows, Func<JsonElement, Task>? open, string kind = "match")
     {
-        var list = new ListView { SelectionMode = ListViewSelectionMode.None, IsItemClickEnabled = true, MaxHeight = 380 };
+        Grid Fields(FrameworkElement party, FrameworkElement status, FrameworkElement amount) =>
+            RustyUi.Cells((party, 2.1), (status, 2.5), (amount, 1.55));
+        var labels = kind switch
+        {
+            "receipts" => ("Vendor / purchase", "Reconciliation", "Total"),
+            "deadlines" => ("Vendor / due date", "Deadline", "Outstanding"),
+            "statements" => ("Merchant / posted", "Receipt link", "Amount"),
+            "preview" => ("Merchant / posted", "Type", "Amount"),
+            _ => ("Merchant / posted", "Details", "Amount")
+        };
+        var header = RustyUi.Inset(Fields(Hint(labels.Item1), Hint(labels.Item2), RustyUi.Cell(labels.Item3, true, true)));
+        header.Padding = new Thickness(12, 6, 14, 6);
+        var list = new ListView { SelectionMode = ListViewSelectionMode.None, IsItemClickEnabled = open != null,
+            MaxHeight = 490, ItemContainerStyle = StyleFor("ResultItem"), Header = header };
         AutomationProperties.SetName(list, title);
         int index = 0;
         foreach (var row in rows.EnumerateArray())
         {
-            string status = Field(row, "status") + Field(row, "reason");
-            if (Field(row, "refund_status") is { Length: > 0 } refund) status += $"  ·  Refund: {refund}";
-            string pending = Field(row, "pending");
-            if (pending.Length > 0) status += $"  ·  {pending} outstanding";
-            var item = Stack(Heading($"{Field(row, "name")}   ·   {Field(row, "amount")}"), Caption($"{Field(row, "date")}   ·   {status}"));
+            string name = Field(row, kind == "preview" ? "merchant" : "name");
+            string date = Field(row, "date"), pending = Field(row, "pending");
+            string status = kind switch
+            {
+                "preview" => Field(row, "kind"),
+                "deadlines" => $"{Field(row, "amount")}  ·  {Field(row, "status")}",
+                "statements" => $"{(row.GetProperty("debit").GetBoolean() ? "Debit" : "Credit")}  ·  {Field(row, "status")}",
+                "receipts" => Field(row, "status"),
+                _ => Field(row, "reason")
+            };
+            if (Field(row, "refund_status") is { Length: > 0 } refund) status += $"\nRefund: {refund}";
+            string amount = kind == "deadlines" ? (pending.Length > 0 ? pending : "—") : Field(row, "amount");
+            var vendor = RustyUi.Cell(name);
+            vendor.TextWrapping = TextWrapping.Wrap;
+            vendor.MaxLines = 2;
+            var party = Stack(vendor, Caption(date));
+            party.Spacing = 2;
+            var number = RustyUi.Cell(amount, numeric: true);
+            number.TextWrapping = TextWrapping.Wrap;
+            var money = Stack(number);
+            money.Spacing = 2;
+            money.VerticalAlignment = VerticalAlignment.Center;
+            if (kind == "receipts" && pending.Length > 0)
+            {
+                var due = RustyUi.Cell($"{pending} outstanding", true, true);
+                due.TextWrapping = TextWrapping.Wrap;
+                money.Children.Add(due);
+                amount += $" · {due.Text}";
+            }
+            var item = Fields(party, Hint(status), money);
             item.Tag = index++;
-            item.Spacing = 2;
-            item.Margin = new Thickness(0, 5, 0, 5);
+            string description = $"{name} · {date} · {status} · {amount}";
+            ToolTipService.SetToolTip(item, description);
+            AutomationProperties.SetName(item, description);
             list.Items.Add(item);
         }
-        list.ItemClick += async (_, args) => await GuardAsync(() => open(rows[(int)((StackPanel)args.ClickedItem).Tag]));
+        if (open != null)
+            list.ItemClick += async (_, args) => await GuardAsync(() => open(rows[(int)((FrameworkElement)args.ClickedItem).Tag]));
         return list;
+    }
+
+    private static Grid Filters(ComboBox category, TextBox search, params UIElement[] actions)
+    {
+        var tools = RustyUi.Toolbar(actions);
+        tools.VerticalAlignment = VerticalAlignment.Bottom;
+        return RustyUi.Pair(category, Row(new Grid(), search, tools), 565, .47);
     }
 
     private Button Jump(string label, int page, bool primary = false) =>
@@ -159,9 +207,9 @@ public sealed partial class MainWindow
 
     private void AddRegisterPage(string title, string glyph, string kind, string[] modes)
     {
-        var panel = Stack(Caption("Reading the local preview profile…"));
+        var panel = Stack(Caption("Reading the local profile…"));
         panel.Spacing = 12;
-        var actions = Bar();
+        var actions = RustyUi.Toolbar();
         if (kind != "statements") actions.Children.Add(ActionButton("Export register", ExportRegister));
         actions.Children.Add(kind == "statements" ? ActionButton("Import CSV", () =>
         {
@@ -190,23 +238,30 @@ public sealed partial class MainWindow
             var rows = data.GetProperty("rows");
             if (rows.GetArrayLength() == 0 && offset > 0) { await Load(0); return; }
             panel.Children.Clear();
-            Border Metric(string name, string key) => Card(Stack(Caption(name), Heading(Field(data, key))));
+            int receipts = data.GetProperty("receipts").GetInt32();
+            int statements = data.GetProperty("statements").GetInt32();
             if (kind == "receipts")
             {
-                panel.Children.Add(Columns(Metric("Awaiting debit", "unmatched"), Metric("Refunds pending", "pending"), Metric("Refunds overdue", "overdue")));
-                panel.Children.Add(Row(Jump("Import CSV", 5), Caption($"{Field(data, "receipts")} receipts   ·   {Field(data, "matched")} purchases linked"),
+                if (receipts > 0)
+                    panel.Children.Add(RustyUi.Tiles(new[] {
+                        RustyUi.Metric("Purchases linked", $"{Field(data, "matched")} of {receipts:N0}"),
+                        RustyUi.Metric("Awaiting debit", Field(data, "unmatched")),
+                        RustyUi.Metric("Refunds pending", Field(data, "pending"), $"{Field(data, "overdue")} overdue")
+                    }, 188, 3));
+                panel.Children.Add(RustyUi.Toolbar(ActionButton("Attach photo or PDF", ChooseAttachment), Jump("Import CSV", 5),
                     ActionButton("Start from a debit", () => { unusedDebits = true; GoTo(4); return Task.CompletedTask; })));
-                panel.Children.Add(Hint("Drop a receipt or statement.  Ctrl+N New  ·  Ctrl+I Attach  ·  Ctrl+O Statement  ·  Ctrl+F Search"));
             }
             else if (kind == "deadlines")
-                panel.Children.Add(Card(Stack(Heading($"{Field(data, "active")} active deadlines  ·  {Field(data, "overdue")} overdue refunds  ·  {Field(data, "today")}"),
-                    Hint("The final day counts. Outstanding refunds stay active after their due date. Reminders are local to this app."))));
-            else panel.Children.Add(Hint($"{Field(data, "statements")} transactions. Choose an entry to open its linked receipt, start a draft or remove the import."));
-            var search = searches[page] = new TextBox { Header = "Search", Text = filter,
+                panel.Children.Add(Stack(RustyUi.Toolbar(Heading($"{Field(data, "active")} active deadlines"),
+                    RustyUi.Badge($"{Field(data, "overdue")} overdue refunds"), RustyUi.Badge(Field(data, "today"))),
+                    Hint("The final day counts. Unpaid refunds stay active after their due date. Reminders appear in this app only.")));
+            else if (statements > 0)
+                panel.Children.Add(Hint($"{statements:N0} transactions. Choose an entry to open its linked receipt, start a draft or remove the import."));
+            var register = Stack();
+            var search = searches[page] = new TextBox { Header = "Search  ·  Ctrl+F", Text = filter,
                 PlaceholderText = kind == "receipts" ? "Vendor, note, currency or date" : "Merchant, currency or date" };
             var category = Choice("Show", modes, mode);
-            category.Width = 190;
-            var onlyRefunds = new CheckBox { Content = "Refunds only", IsChecked = refunds };
+            var onlyRefunds = new CheckBox { Content = "Refunds only", IsChecked = refunds, Visibility = ShowIf(kind == "deadlines") };
             async Task Filter()
             {
                 filter = search.Text.Trim();
@@ -215,28 +270,40 @@ public sealed partial class MainWindow
                 await Load(0);
             }
             OnEnter(search, Filter);
-            var apply = ActionButton("Apply", Filter);
-            apply.VerticalAlignment = VerticalAlignment.Bottom;
-            panel.Children.Add(Row(category, search, apply));
-            if (kind == "deadlines")
+            var reset = IconButton("\uE711", "Clear search and reset filters");
+            reset.Visibility = ShowIf(filter.Length > 0 || mode != 0 || refunds);
+            reset.Click += async (_, _) => await GuardAsync(async () =>
             {
-                onlyRefunds.Click += async (_, _) => await GuardAsync(Filter);
-                panel.Children.Add(onlyRefunds);
-            }
+                filter = "";
+                mode = 0;
+                refunds = false;
+                await Load(0);
+            });
+            onlyRefunds.Click += async (_, _) => await GuardAsync(Filter);
+            register.Children.Add(Filters(category, search, onlyRefunds, ActionButton("Apply", Filter), reset));
+            panel.Children.Add(Card(register));
             if (rows.GetArrayLength() == 0)
             {
-                panel.Children.Add(Card(Hint(kind == "receipts" && data.GetProperty("receipts").GetInt32() == 0
-                    ? "Record a purchase with New receipt, or import a statement and start from a debit. Attachments remain in their original folders."
-                    : kind == "statements" && data.GetProperty("statements").GetInt32() == 0
-                        ? "Import a local statement to start matching purchases and refunds." : "Nothing matches this view.")));
+                register.Children.Add(kind switch
+                {
+                    "receipts" when receipts == 0 => RustyUi.Empty(glyph, "Record your first purchase",
+                        "Use New receipt, drop a photo or PDF, or start from a statement debit. Original files stay in their folders."),
+                    "statements" when statements == 0 => RustyUi.Empty(glyph, "No statement transactions",
+                        "Drop a CSV or TSV statement, or use Import CSV to paste rows. Matching always requires confirmation."),
+                    "deadlines" when filter.Length == 0 && mode == 0 && !refunds => RustyUi.Empty(glyph, "No active deadlines",
+                        "Add return, warranty or refund dates when editing a receipt, or select History to see closed reminders."),
+                    _ => RustyUi.Empty("\uE721", "No matches", "Try a different search or clear the filters.")
+                });
                 return;
             }
             var list = Transactions(title, rows, async row =>
             {
                 if (kind != "statements") OpenReview(row.GetProperty("id").GetUInt64(), row.GetProperty("refund").GetBoolean());
                 else if (await InspectTransaction(row, data.GetProperty("revision").GetUInt64())) await Load(0);
-            });
-            panel.Children.Add(Card(Stack(Heading($"{Field(data, "total")} results"), list, Pager(data, Load))));
+            }, kind);
+            register.Children.Add(list);
+            register.Children.Add(Pager(data, Load));
+            if (kind == "receipts") panel.Children.Add(Hint("Ctrl+N New receipt   ·   Ctrl+I Attach   ·   Ctrl+O Statement   ·   Ctrl+F Search"));
             if (target is { } selected && hostIndex == page)
             {
                 int index = selected.position - offset;
@@ -256,8 +323,8 @@ public sealed partial class MainWindow
             catch (PreviewException)
             {
                 panel.Children.Clear();
-                panel.Children.Add(Card(Stack(Heading("Cannot load the register"), Hint("Check the preview profile. Unreadable data will not be replaced."),
-                    Bar(ActionButton("Retry", Open), ActionButton("Show data folder", ShowReceiptsFolder)))));
+                panel.Children.Add(Card(Stack(Heading("Cannot load the register"), Hint("Check the local profile. Unreadable data will not be replaced."),
+                    RustyUi.Toolbar(ActionButton("Retry", Open), ActionButton("Show data folder", ShowReceiptsFolder)))));
                 throw;
             }
         }
@@ -313,8 +380,9 @@ public sealed partial class MainWindow
         {
             searches.Remove(1);
             reviewPage.Children.Clear();
-            reviewPage.Children.Add(Card(Stack(Heading("Select a purchase"), Hint("Open a receipt to match a debit or apply refund credits."),
-                Bar(Jump("Choose receipt", 0, true), ActionButton("New receipt", () => StartEditor())))));
+            reviewPage.Children.Add(RustyUi.Empty("\uE8A1", "Select a purchase",
+                "Open a receipt to match a purchase debit, apply refund credits or inspect linked entries."));
+            reviewPage.Children.Add(RustyUi.Toolbar(Jump("Choose receipt", 0, true), ActionButton("New receipt", () => StartEditor())));
             return;
         }
         var kind = reviewKind;
@@ -341,31 +409,53 @@ public sealed partial class MainWindow
             reviewPage.Children.Clear();
             GoTo(0);
         });
-        var summary = Stack(Heading($"#{id}  ·  {Line(data)}"),
-            Hint($"Purchase: {Field(data, "status")}" + (data.GetProperty("returned").GetBoolean() ? "   ·   Returned" : "")),
-            Bar(ActionButton("Edit receipt", () => StartEditor(id)), remove, Jump("All receipts", 0)));
+        Grid Balance(string label, string key)
+        {
+            var amount = RustyUi.Cell(Field(data, key), numeric: true);
+            amount.TextWrapping = TextWrapping.Wrap;
+            amount.IsTextSelectionEnabled = true;
+            return RustyUi.Cells((Hint(label), 1), (amount, 1.35));
+        }
+        var name = Heading(Field(data, "name"));
+        name.TextWrapping = TextWrapping.Wrap;
+        var summary = Stack(RustyUi.Toolbar(RustyUi.Badge($"Receipt #{id}"), Caption(Field(data, "date"))),
+            name, Balance("Purchase total", "amount"),
+            Hint($"Debit: {Field(data, "status")}" + (data.GetProperty("returned").GetBoolean() ? "   ·   Returned" : "")),
+            RustyUi.Toolbar(ActionButton("Edit receipt", () => StartEditor(id)), Jump("All receipts", 0)));
         if (Field(data, "status") == "Amount differs")
             summary.Children.Add(Hint("The linked debit differs from this receipt. Correct the total or unlink it to choose another debit."));
-        if (Field(data, "note").Length > 0) summary.Children.Add(Hint(Field(data, "note")));
-        if (Field(data, "reference") is { Length: > 0 } reference)
-        {
-            summary.Children.Add(Hint($"File reference: {reference}"));
-            summary.Children.Add(ActionButton("Show in folder", () => ShowAttachment(reference)));
-        }
         foreach (var deadline in data.GetProperty("deadlines").EnumerateArray()) summary.Children.Add(Hint(deadline.ToString()));
         if (data.GetProperty("has_refund").GetBoolean())
         {
             string label = $"Refund: {Field(data, "expected")} expected   ·   {Field(data, "received")} received   ·   {Field(data, "pending")} outstanding";
             var progress = new ProgressBar { Value = data.GetProperty("progress").GetInt32(), Maximum = 100 };
             AutomationProperties.SetName(progress, label);
-            summary.Children.Add(Hint(label));
-            summary.Children.Add(progress);
+            summary.Children.Add(RustyUi.Inset(Stack(Heading("Refund"),
+                Balance("Expected", "expected"), Balance("Received", "received"), progress, Balance("Outstanding", "pending"))));
         }
-        reviewPage.Children.Add(Card(summary));
-        var tabs = Choice("Review", ["Purchase debit", "Refund credits", "Linked entries"], kind switch { "credit" => 1, "linked" => 2, _ => 0 });
-        tabs.Width = 170;
+        if (Field(data, "note") is { Length: > 0 } note)
+        {
+            var text = Hint(note);
+            text.IsTextSelectionEnabled = true;
+            summary.Children.Add(new ScrollViewer { Content = text, MaxHeight = 125 });
+        }
+        if (Field(data, "reference") is { Length: > 0 } reference)
+        {
+            var path = Hint($"File reference: {reference}");
+            path.IsTextSelectionEnabled = true;
+            summary.Children.Add(path);
+            summary.Children.Add(ActionButton("Show in folder", () => ShowAttachment(reference)));
+        }
+        summary.Children.Add(remove);
+        var matches = Stack();
+        var details = Card(summary);
+        details.VerticalAlignment = VerticalAlignment.Top;
+        var matching = Card(matches);
+        matching.VerticalAlignment = VerticalAlignment.Top;
+        reviewPage.Children.Add(RustyUi.Pair(details, matching, 860, .67));
+        var tabs = Choice("Match type", ["Purchase debit", "Refund credits", "Linked entries"], kind switch { "credit" => 1, "linked" => 2, _ => 0 });
         var all = new CheckBox { Content = "Manual", IsChecked = manual, VerticalAlignment = VerticalAlignment.Bottom };
-        var search = searches[1] = new TextBox { Header = "Merchant or date", Text = reviewFilter };
+        var search = searches[1] = new TextBox { Header = "Merchant or date  ·  Ctrl+F", Text = reviewFilter };
         async Task Refresh()
         {
             reviewKind = tabs.SelectedIndex switch { 1 => "credit", 2 => "linked", _ => "debit" };
@@ -376,12 +466,8 @@ public sealed partial class MainWindow
         OnEnter(search, Refresh);
         all.IsEnabled = kind != "linked";
         tabs.SelectionChanged += (_, _) => all.IsEnabled = tabs.SelectedIndex != 2;
-        var refresh = ActionButton("Show", Refresh, true);
-        refresh.VerticalAlignment = VerticalAlignment.Bottom;
-        var controls = Bar(all, refresh);
-        controls.VerticalAlignment = VerticalAlignment.Bottom;
-        reviewPage.Children.Add(Row(tabs, search, controls));
-        reviewPage.Children.Add(Bar(Jump("Statements", 4), Jump("Import CSV", 5)));
+        matches.Children.Add(Filters(tabs, search, all, ActionButton("Show", Refresh, true)));
+        matches.Children.Add(RustyUi.Toolbar(Jump("Statements", 4), Jump("Import CSV", 5)));
         async Task ManageLink(JsonElement row)
         {
             if (Busy || generation != reviewGeneration) return;
@@ -409,9 +495,9 @@ public sealed partial class MainWindow
         if (linkedCount != 0)
         {
             var entries = Transactions("Applied transactions", applied, ManageLink);
-            entries.MaxHeight = 165;
+            entries.MaxHeight = 195;
             var links = Stack(Heading(kind == "debit" ? "Linked purchase" : $"Applied credits  ·  {linkedCount}"),
-                Caption("Select a transaction to unlink or see it in Statements."), entries);
+                Hint("Select a transaction to unlink or see it in Statements."), entries);
             if (linkedCount > applied.GetArrayLength())
                 links.Children.Add(ActionButton("See all linked transactions", async () =>
                 {
@@ -420,26 +506,27 @@ public sealed partial class MainWindow
                     manual = false;
                     await Review(0);
                 }));
-            reviewPage.Children.Add(Card(links));
+            matches.Children.Add(links);
         }
         if (kind == "debit" && data.GetProperty("linked").GetBoolean()) return;
         if (kind == "credit" && !data.GetProperty("has_refund").GetBoolean())
         {
-            reviewPage.Children.Add(Card(Stack(Hint("Add an expected refund amount and due date before applying credits."),
-                ActionButton("Add expected refund", () => StartEditor(id)))));
+            matches.Children.Add(Hint("Add an expected refund amount and due date before applying credits."));
+            matches.Children.Add(ActionButton("Add expected refund", () => StartEditor(id)));
             return;
         }
         if (kind == "credit" && data.GetProperty("complete").GetBoolean())
         {
-            reviewPage.Children.Add(Card(Hint("Reconciled in full. All expected credit has been received.")));
+            matches.Children.Add(RustyUi.Badge("Refund received in full"));
             return;
         }
         if (kind != "linked")
-            reviewPage.Children.Add(Heading($"{Field(data, "suggestions")} suggested  ·  {Field(data, "eligible")} eligible  ·  {Field(data, "total")} shown after filtering"));
+            matches.Children.Add(RustyUi.Toolbar(RustyUi.Badge($"{Field(data, "suggestions")} suggested"),
+                RustyUi.Badge($"{Field(data, "eligible")} eligible"), Caption($"{Field(data, "total")} after filters")));
         if (data.GetProperty("suggestions").GetInt32() > 1 || kind == "debit" && Field(data, "status") == "Ambiguous")
-            reviewPage.Children.Add(new InfoBar { IsOpen = true, IsClosable = false, Severity = InfoBarSeverity.Warning,
+            matches.Children.Add(new InfoBar { IsOpen = true, IsClosable = false, Severity = InfoBarSeverity.Warning,
                 Title = "Ambiguous match", Message = "Multiple matches or competing receipts. Check the statement date, amount and vendor before linking." });
-        reviewPage.Children.Add(Hint((kind, manual) switch
+        matches.Children.Add(Hint((kind, manual) switch
         {
             ("linked", _) => "Select a transaction to unlink it or show it in Statements.",
             ("credit", true) => "Unused credits in this currency, no earlier than purchase and no larger than the outstanding balance.",
@@ -449,7 +536,10 @@ public sealed partial class MainWindow
         }));
         if (rows.GetArrayLength() == 0)
         {
-            reviewPage.Children.Add(Card(Hint("No matching entries. Check the statement, filter and receipt details.")));
+            matches.Children.Add(RustyUi.Empty("\uE721", "No matching entries",
+                reviewFilter.Length > 0 ? "Clear the merchant or date filter and choose Show again."
+                : kind == "linked" ? "Select Purchase debit or Refund credits to look for a match."
+                : "Check the imported statement and receipt details. Links are never applied automatically."));
             return;
         }
         var list = Transactions("Review transactions", rows, async row =>
@@ -462,6 +552,7 @@ public sealed partial class MainWindow
             await Review(0);
             Notify("Transaction linked.", InfoBarSeverity.Success);
         });
-        reviewPage.Children.Add(Card(Stack(list, Pager(data, Review))));
+        matches.Children.Add(list);
+        matches.Children.Add(Pager(data, Review));
     }
 }

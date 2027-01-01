@@ -47,19 +47,22 @@ public sealed partial class MainWindow
         var total = Box("total", "Total", 80);
         var code = Box("code", "Currency", 3);
         total.PlaceholderText = "0.00";
+        total.TextAlignment = TextAlignment.Right;
         code.PlaceholderText = "Three-letter code";
         var note = new TextBox { Header = "Notes", AcceptsReturn = true, Text = Field(data, "note"),
-            MaxLength = 4096, TextWrapping = TextWrapping.Wrap, Height = 84 };
+            MaxLength = 4096, TextWrapping = TextWrapping.Wrap, Height = 105 };
         var returnBy = Box("return_by", "Return by");
         var warranty = Box("warranty", "Warranty ends");
         var returned = new CheckBox { Content = "Already returned", IsChecked = data.TryGetProperty("returned", out var done) && done.GetBoolean() };
         var expected = Box("expected", "Expected refund", 80);
+        expected.TextAlignment = TextAlignment.Right;
         var due = Box("due", "Refund due");
         foreach (var date in new[] { purchase, returnBy, warranty, due }) date.PlaceholderText = "YYYY-MM-DD";
         string? reference = Field(data, "reference") is { Length: > 0 } path ? path : null;
         var selectedFile = Hint(reference ?? "No file attached");
+        selectedFile.IsTextSelectionEnabled = true;
         var ocrText = new TextBox { Header = "Recognized text · not saved", AcceptsReturn = true,
-            TextWrapping = TextWrapping.Wrap, IsReadOnly = true, Height = 144, Visibility = Visibility.Collapsed };
+            TextWrapping = TextWrapping.Wrap, IsReadOnly = true, Height = 225, Visibility = Visibility.Collapsed };
         var useVendor = ActionButton("First line as vendor", () =>
         {
             if (string.IsNullOrWhiteSpace(vendor.Text))
@@ -77,16 +80,19 @@ public sealed partial class MainWindow
             note.Text = updated;
             return Task.CompletedTask;
         });
-        var ocrActions = Bar(useVendor, useSelection);
+        var ocrActions = RustyUi.Toolbar(useVendor, useSelection);
         ocrActions.Visibility = Visibility.Collapsed;
+        var attach = ActionButton(reference == null ? "Choose photo or PDF" : "Change file", ChooseAttachment);
         var showInFolder = ActionButton("Show in folder", () => reference == null ? Task.CompletedTask : ShowAttachment(reference));
-        showInFolder.Visibility = ShowIf(reference != null);
+        var fileTools = RustyUi.Toolbar(showInFolder);
+        fileTools.Visibility = ShowIf(reference != null);
         void Attach(string? file)
         {
             reference = file;
             selectedFile.Text = file ?? "No file attached";
             ocrText.Text = "";
-            showInFolder.Visibility = ShowIf(file != null);
+            attach.Content = file == null ? "Choose photo or PDF" : "Change file";
+            fileTools.Visibility = ShowIf(file != null);
             ocrText.Visibility = ocrActions.Visibility = Visibility.Collapsed;
         }
         attachDraft = async file =>
@@ -97,7 +103,6 @@ public sealed partial class MainWindow
             Attach(file);
             return true;
         };
-        var attach = ActionButton("Choose photo or PDF", ChooseAttachment);
         var read = ActionButton("Read text offline", async () =>
         {
             if (Busy) return;
@@ -118,6 +123,8 @@ public sealed partial class MainWindow
             finally { readingReceipt = false; }
         });
         var detach = ActionButton("Detach", () => { if (!Busy) Attach(null); return Task.CompletedTask; });
+        fileTools.Children.Add(read);
+        fileTools.Children.Add(detach);
         object Fields() => new
         {
             vendor = vendor.Text, purchase = purchase.Text, total = total.Text, code = code.Text,
@@ -180,14 +187,17 @@ public sealed partial class MainWindow
             ResetEditor();
             GoTo(0);
         });
-        editorPage.Children.Add(Bar(Heading(id.HasValue ? $"Receipt #{id}" : "New receipt"), save, cancel));
+        editorPage.Children.Add(Row(Heading(id.HasValue ? $"Receipt #{id}" : "New receipt"), new Grid(), RustyUi.Toolbar(cancel, save)));
         if (tx.HasValue) editorPage.Children.Add(Hint("Prefilled from a debit. Saving this receipt does not link the transaction."));
-        editorPage.Children.Add(Card(Stack(vendor, Columns(purchase, total, code), note,
-            Hint("Use a positive amount with a decimal point and dates in YYYY-MM-DD format."))));
-        editorPage.Children.Add(Card(Stack(Heading("Deadlines and refund"), Columns(returnBy, warranty), returned, Columns(expected, due),
-            Hint("Leave both refund fields empty if no refund is expected."))));
-        editorPage.Children.Add(Card(Stack(Heading("Original receipt"), selectedFile, Bar(attach, read, detach), showInFolder,
-            Hint("Drop a photo or PDF, or attach with Ctrl+I. Only the reference is saved. OCR reads one image or the first PDF page, up to 32 MiB."), ocrText, ocrActions)));
+        var purchaseFields = Card(Stack(vendor, RustyUi.Tiles(new[] { purchase, total, code }, 132, 3), note,
+            Hint("Use a positive amount with a decimal point. Enter dates as YYYY-MM-DD.")));
+        var dates = Card(Stack(Heading("Deadlines and refund"), RustyUi.Pair(returnBy, warranty, 330), returned,
+            RustyUi.Pair(expected, due, 330), Hint("Leave both refund fields empty if no refund is expected.")));
+        var originalReceipt = Card(Stack(Heading("Original receipt"), selectedFile, attach, fileTools,
+            Hint("Drop a photo or PDF, or attach with Ctrl+I. Only the reference is saved. OCR reads one image or the first PDF page, up to 32 MiB."),
+            ocrText, ocrActions));
+        originalReceipt.VerticalAlignment = VerticalAlignment.Top;
+        editorPage.Children.Add(RustyUi.Pair(Stack(purchaseFields, dates), originalReceipt, 780, 1.15));
         if (show) GoTo(3);
     }
 }
