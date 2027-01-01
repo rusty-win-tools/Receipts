@@ -70,7 +70,7 @@ public sealed partial class MainWindow
     {
         string path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Rusty", "Receipts.WinUI");
         var folder = await StorageFolder.GetFolderFromPathAsync(path);
-        if (!await Launcher.LaunchFolderAsync(folder)) throw new IOException("Could not show the Receipts preview folder.");
+        if (!await Launcher.LaunchFolderAsync(folder)) throw new IOException("Could not show the Receipts data folder.");
     }
 
     private void EnableDrop()
